@@ -548,15 +548,55 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
     if (sub === '/destinations' && method === 'POST') {
       const parsed = await readJsonBody(request);
       if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
-      return forwardResult(await callStreamrun(apiKey, 'POST', '/api/v1/destinations', parsed.body));
+      const name = typeof parsed.body.name === 'string' ? parsed.body.name.trim() : '';
+      const platform = typeof parsed.body.platform === 'string' ? parsed.body.platform.trim() : '';
+      if (!name || !platform) {
+        return jsonResponse({ error: 'Both platform and name are required.' }, 400);
+      }
+      const payload: Record<string, unknown> = { platform, name };
+      const urlVal =
+        typeof parsed.body.url === 'string' && parsed.body.url.trim()
+          ? parsed.body.url.trim()
+          : typeof parsed.body.rtmpUrl === 'string' && parsed.body.rtmpUrl.trim()
+          ? parsed.body.rtmpUrl.trim()
+          : '';
+      if (urlVal) payload.url = urlVal;
+      if (typeof parsed.body.streamKey === 'string' && parsed.body.streamKey.trim()) {
+        payload.streamKey = parsed.body.streamKey.trim();
+      }
+      if (typeof parsed.body.streamKey2 === 'string' && parsed.body.streamKey2.trim()) {
+        payload.streamKey2 = parsed.body.streamKey2.trim();
+      }
+      return forwardResult(await callStreamrun(apiKey, 'POST', '/api/v1/destinations', payload));
     }
     m = sub.match(/^\/destinations\/([^/]+)$/);
     if (m && method === 'PUT') {
       if (!isSafeId(m[1])) return jsonResponse({ error: 'Invalid destination ID.' }, 400);
       const parsed = await readJsonBody(request);
       if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
+      const payload: Record<string, unknown> = { ...parsed.body };
+      if (typeof payload.name === 'string') payload.name = payload.name.trim();
+      if (typeof payload.platform === 'string') payload.platform = payload.platform.trim();
+      if (typeof payload.url === 'string') {
+        payload.url = payload.url.trim();
+        if (!payload.url) delete payload.url;
+      }
+      if ('rtmpUrl' in payload) {
+        if (!payload.url && typeof payload.rtmpUrl === 'string' && payload.rtmpUrl.trim()) {
+          payload.url = payload.rtmpUrl.trim();
+        }
+        delete payload.rtmpUrl;
+      }
+      if (typeof payload.streamKey === 'string') {
+        payload.streamKey = payload.streamKey.trim();
+        if (!payload.streamKey) delete payload.streamKey;
+      }
+      if (typeof payload.streamKey2 === 'string') {
+        payload.streamKey2 = payload.streamKey2.trim();
+        if (!payload.streamKey2) delete payload.streamKey2;
+      }
       return forwardResult(
-        await callStreamrun(apiKey, 'PUT', `/api/v1/destinations/${encodeURIComponent(m[1])}`, parsed.body)
+        await callStreamrun(apiKey, 'PUT', `/api/v1/destinations/${encodeURIComponent(m[1])}`, payload)
       );
     }
     if (m && method === 'DELETE') {

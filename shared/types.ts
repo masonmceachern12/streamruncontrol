@@ -114,21 +114,30 @@ export interface StreamrunDestination {
   url?: string;
   ingestUrl?: string;
   streamKey?: string;
+  streamKey2?: string;
   enabled?: boolean;
   createdAt?: string;
   updatedAt?: string;
   [key: string]: unknown;
 }
 
-export interface StreamrunPlatform {
+export interface StreamrunPlatformObject {
   id?: string;
+  platform?: string;
   key?: string;
   slug?: string;
   name?: string;
+  label?: string;
+  requiresUrl?: boolean;
+  requiresStreamKey2?: boolean;
+  url?: string;
+  defaultUrl?: string;
   ingestUrl?: string;
   rtmpUrl?: string;
   [key: string]: unknown;
 }
+
+export type StreamrunPlatform = string | StreamrunPlatformObject;
 
 export interface InstanceRequestStatus {
   id?: string;

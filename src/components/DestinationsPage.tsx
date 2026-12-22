@@ -1,5 +1,5 @@
-import { type FormEvent, useState } from 'react';
-import { Plus, Trash2, Edit3, X } from 'lucide-react';
+import { type FormEvent, useMemo, useState } from 'react';
+import { Edit3, Plus, Trash2, X } from 'lucide-react';
 import type { StreamrunDestination, StreamrunPlatform } from '../../shared/types';
 import { api, ApiError } from '../lib/api';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -11,6 +11,41 @@ interface DestinationsPageProps {
   platforms: StreamrunPlatform[];
   onRefresh: () => Promise<void>;
   onNotify: (tone: 'success' | 'error' | 'info', message: string) => void;
+}
+
+interface NormalizedPlatform {
+  value: string;
+  label: string;
+  requiresUrl: boolean;
+  requiresStreamKey2: boolean;
+  defaultUrl: string;
+}
+
+function normalizePlatform(raw: StreamrunPlatform): NormalizedPlatform | null {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const isCustom = trimmed.toLowerCase() === 'custom';
+    return {
+      value: trimmed,
+      label: trimmed,
+      requiresUrl: isCustom,
+      requiresStreamKey2: false,
+      defaultUrl: '',
+    };
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  const value = String(raw.platform || raw.name || raw.label || raw.slug || raw.key || raw.id || '').trim();
+  if (!value) return null;
+  const label = String(raw.label || raw.name || raw.platform || value).trim();
+  const isCustom = value.toLowerCase() === 'custom' || label.toLowerCase() === 'custom';
+  return {
+    value,
+    label,
+    requiresUrl: typeof raw.requiresUrl === 'boolean' ? raw.requiresUrl : isCustom,
+    requiresStreamKey2: Boolean(raw.requiresStreamKey2),
+    defaultUrl: String(raw.defaultUrl || raw.ingestUrl || raw.rtmpUrl || raw.url || '').trim(),
+  };
 }
 
 export function DestinationsPage({
@@ -26,70 +61,135 @@ export function DestinationsPage({
   const [deleteTarget, setDeleteTarget] = useState<StreamrunDestination | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [name, setName] = useState('');
-  const [platform, setPlatform] = useState('');
+  const [platform, setPlatform] = useState('Custom');
   const [rtmpUrl, setRtmpUrl] = useState('');
   const [streamKey, setStreamKey] = useState('');
+  const [streamKey2, setStreamKey2] = useState('');
+
+  const normalizedPlatforms = useMemo(() => {
+    const items = platforms
+      .map(normalizePlatform)
+      .filter((item): item is NormalizedPlatform => item !== null);
+    const seen = new Set<string>();
+    const deduped: NormalizedPlatform[] = [];
+    for (const item of items) {
+      const k = item.value.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        deduped.push(item);
+      }
+    }
+    return deduped;
+  }, [platforms]);
+
+  const hasCustomInList = normalizedPlatforms.some(
+    (p) => p.value.toLowerCase() === 'custom'
+  );
+
+  const selectedPlatformInfo = useMemo(() => {
+    const found = normalizedPlatforms.find(
+      (p) => p.value.toLowerCase() === platform.trim().toLowerCase()
+    );
+    if (found) return found;
+    return {
+      value: platform || 'Custom',
+      label: platform || 'Custom',
+      requiresUrl: !platform || platform.toLowerCase() === 'custom',
+      requiresStreamKey2: false,
+      defaultUrl: '',
+    };
+  }, [normalizedPlatforms, platform]);
 
   const openCreate = () => {
     setEditing(null);
+    setFormError(null);
     setName('');
-    setPlatform('');
+    setPlatform('Custom');
     setRtmpUrl('');
     setStreamKey('');
+    setStreamKey2('');
     setModalOpen(true);
   };
 
   const openEdit = (dest: StreamrunDestination) => {
     setEditing(dest);
+    setFormError(null);
     setName(dest.name || '');
-    setPlatform(dest.platform || '');
-    setRtmpUrl(dest.rtmpUrl || dest.ingestUrl || dest.url || '');
+    setPlatform(dest.platform || 'Custom');
+    setRtmpUrl(dest.url || dest.rtmpUrl || dest.ingestUrl || '');
     setStreamKey('');
+    setStreamKey2('');
     setModalOpen(true);
   };
 
   const handlePlatformSelect = (value: string) => {
     setPlatform(value);
-    const matched = platforms.find((p) => (p.slug || p.key || p.id || p.name) === value);
-    if (matched && !rtmpUrl) {
-      setRtmpUrl(matched.ingestUrl || matched.rtmpUrl || '');
+    setFormError(null);
+    const matched = normalizedPlatforms.find((p) => p.value === value);
+    if (matched?.defaultUrl && !rtmpUrl) {
+      setRtmpUrl(matched.defaultUrl);
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      onNotify('error', 'Destination name is required.');
+    setFormError(null);
+
+    const trimmedName = name.trim();
+    const trimmedPlatform = platform.trim() || 'Custom';
+    const trimmedUrl = rtmpUrl.trim();
+    const trimmedKey = streamKey.trim();
+    const trimmedKey2 = streamKey2.trim();
+
+    if (!trimmedName) {
+      setFormError('Destination name is required.');
+      return;
+    }
+    if (!trimmedPlatform) {
+      setFormError('Please select a platform.');
+      return;
+    }
+    if (selectedPlatformInfo.requiresUrl && !trimmedUrl) {
+      setFormError('An ingest URL (rtmp://, rtmps://, or srt://) is required for custom destinations.');
+      return;
+    }
+    if (!editing && !selectedPlatformInfo.requiresUrl && !trimmedKey) {
+      setFormError(`A stream key is required for ${selectedPlatformInfo.label}.`);
       return;
     }
 
     const payload: Record<string, unknown> = {
-      name: name.trim(),
+      platform: trimmedPlatform,
+      name: trimmedName,
     };
-    if (platform.trim()) payload.platform = platform.trim();
-    if (rtmpUrl.trim()) {
-      payload.url = rtmpUrl.trim();
-      payload.rtmpUrl = rtmpUrl.trim();
+    if (trimmedUrl) {
+      payload.url = trimmedUrl;
     }
-    if (streamKey.trim()) {
-      payload.streamKey = streamKey.trim();
+    if (trimmedKey) {
+      payload.streamKey = trimmedKey;
+    }
+    if (trimmedKey2) {
+      payload.streamKey2 = trimmedKey2;
     }
 
     setSaving(true);
     try {
       if (editing) {
         await api.updateDestination(editing.id, payload);
-        onNotify('success', `Updated destination "${name.trim()}".`);
+        onNotify('success', `Updated destination "${trimmedName}".`);
       } else {
         await api.createDestination(payload);
-        onNotify('success', `Added destination "${name.trim()}".`);
+        onNotify('success', `Added destination "${trimmedName}".`);
       }
       setModalOpen(false);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof ApiError ? err.message : 'Unable to save destination.');
+      const msg = err instanceof ApiError ? err.message : 'Unable to save destination.';
+      setFormError(msg);
+      onNotify('error', msg);
     } finally {
       setSaving(false);
     }
@@ -186,7 +286,7 @@ export function DestinationsPage({
                       {dest.platform || 'Custom'}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-xs text-neutral-600 dark:text-neutral-400 truncate max-w-xs">
-                      {dest.rtmpUrl || dest.ingestUrl || dest.url || '—'}
+                      {dest.url || dest.rtmpUrl || dest.ingestUrl || '—'}
                     </td>
                     <td className="py-3.5 px-4 font-mono text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
                       {dest.id}
@@ -222,7 +322,7 @@ export function DestinationsPage({
       </div>
 
       {/* Supported Platforms Reference */}
-      {platforms.length > 0 && (
+      {normalizedPlatforms.length > 0 && (
         <section className="bg-white dark:bg-[#111714] border border-neutral-200 dark:border-[#212D27] rounded-xl p-6">
           <h2 className="text-base font-display font-semibold text-neutral-950 dark:text-white">
             Supported predefined platforms
@@ -231,10 +331,10 @@ export function DestinationsPage({
             Returned live from <code className="font-mono">GET /api/v1/destinations/platforms</code>
           </p>
           <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-neutral-700 dark:text-neutral-300">
-            {platforms.map((p, idx) => (
-              <span key={p.id || p.slug || p.key || idx} className="inline-flex items-center gap-2">
-                <span className="font-medium">{p.name || p.slug || p.key || p.id}</span>
-                {idx < platforms.length - 1 && (
+            {normalizedPlatforms.map((p, idx) => (
+              <span key={p.value} className="inline-flex items-center gap-2">
+                <span className="font-medium">{p.label}</span>
+                {idx < normalizedPlatforms.length - 1 && (
                   <span className="text-neutral-300 dark:text-neutral-700" aria-hidden="true">·</span>
                 )}
               </span>
@@ -265,12 +365,25 @@ export function DestinationsPage({
               </button>
             </div>
 
+            {formError && (
+              <div
+                role="alert"
+                className="mt-4 px-3.5 py-2.5 text-sm text-[#991B1B] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#2B1414] border border-[#FECACA] dark:border-[#5C2424] rounded-lg"
+              >
+                {formError}
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+                <label
+                  htmlFor="dest-name"
+                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
+                >
                   Name
                 </label>
                 <input
+                  id="dest-name"
                   type="text"
                   required
                   value={name}
@@ -281,42 +394,54 @@ export function DestinationsPage({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+                <label
+                  htmlFor="dest-platform"
+                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
+                >
                   Platform
                 </label>
-                {platforms.length > 0 ? (
+                {normalizedPlatforms.length > 0 ? (
                   <select
+                    id="dest-platform"
+                    required
                     value={platform}
                     onChange={(e) => handlePlatformSelect(e.target.value)}
                     className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0B0F0D] border border-neutral-300 dark:border-[#2A3831] rounded-lg text-neutral-950 dark:text-white"
                   >
-                    <option value="">Custom RTMP / SRT</option>
-                    {platforms.map((p, idx) => {
-                      const val = p.slug || p.key || p.id || p.name || '';
-                      return (
-                        <option key={`${val}-${idx}`} value={val}>
-                          {p.name || val}
-                        </option>
-                      );
-                    })}
+                    {!hasCustomInList && <option value="Custom">Custom (RTMP / SRT)</option>}
+                    {normalizedPlatforms.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
                   </select>
                 ) : (
                   <input
+                    id="dest-platform"
                     type="text"
+                    required
                     value={platform}
                     onChange={(e) => setPlatform(e.target.value)}
-                    placeholder="youtube, twitch, kick, or custom"
+                    placeholder="Custom, YouTube, Twitch, Kick"
                     className="w-full px-3 py-2 text-sm bg-white dark:bg-[#0B0F0D] border border-neutral-300 dark:border-[#2A3831] rounded-lg text-neutral-950 dark:text-white"
                   />
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
-                  Ingest / RTMP URL
+                <label
+                  htmlFor="dest-url"
+                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
+                >
+                  Ingest URL{' '}
+                  {!selectedPlatformInfo.requiresUrl && (
+                    <span className="font-normal text-neutral-500">(optional — auto-filled by {selectedPlatformInfo.label})</span>
+                  )}
                 </label>
                 <input
+                  id="dest-url"
                   type="text"
+                  required={selectedPlatformInfo.requiresUrl}
                   value={rtmpUrl}
                   onChange={(e) => setRtmpUrl(e.target.value)}
                   placeholder="rtmp://live.example.com/app"
@@ -325,18 +450,48 @@ export function DestinationsPage({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
-                  Stream key {editing && <span className="font-normal text-neutral-500">(leave blank to keep existing)</span>}
+                <label
+                  htmlFor="dest-key"
+                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
+                >
+                  Stream key{' '}
+                  {editing ? (
+                    <span className="font-normal text-neutral-500">(leave blank to keep existing)</span>
+                  ) : selectedPlatformInfo.requiresUrl ? (
+                    <span className="font-normal text-neutral-500">(optional if included in URL)</span>
+                  ) : null}
                 </label>
                 <input
+                  id="dest-key"
                   type="password"
                   autoComplete="off"
+                  required={!editing && !selectedPlatformInfo.requiresUrl}
                   value={streamKey}
                   onChange={(e) => setStreamKey(e.target.value)}
                   placeholder={editing ? 'Unchanged' : 'Enter stream key'}
                   className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#0B0F0D] border border-neutral-300 dark:border-[#2A3831] rounded-lg text-neutral-950 dark:text-white placeholder:font-sans"
                 />
               </div>
+
+              {selectedPlatformInfo.requiresStreamKey2 && (
+                <div>
+                  <label
+                    htmlFor="dest-key2"
+                    className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
+                  >
+                    Secondary stream key
+                  </label>
+                  <input
+                    id="dest-key2"
+                    type="password"
+                    autoComplete="off"
+                    value={streamKey2}
+                    onChange={(e) => setStreamKey2(e.target.value)}
+                    placeholder={editing ? 'Unchanged' : 'Enter second stream key'}
+                    className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#0B0F0D] border border-neutral-300 dark:border-[#2A3831] rounded-lg text-neutral-950 dark:text-white placeholder:font-sans"
+                  />
+                </div>
+              )}
 
               <div className="pt-2 flex items-center justify-end gap-3">
                 <button
