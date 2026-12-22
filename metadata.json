@@ -1,0 +1,6 @@
+{
+  "name": "Stream Run Controller from PWXGlobal",
+  "description": "Authenticated broadcast control dashboard for managing Streamrun live streams, switches, outputs, destinations, and credits with Cloudflare Workers GitHub build support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

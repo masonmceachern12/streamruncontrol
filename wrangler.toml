@@ -1,0 +1,17 @@
+name = "pwxglobal-streamrun-controller"
+main = "worker/index.ts"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# Configure production secrets via Cloudflare Dashboard (Workers & Pages -> Settings -> Variables and Secrets)
+# or via Wrangler CLI:
+#   npx wrangler secret put STREAMRUN_API_KEY
+#   npx wrangler secret put ADMIN_EMAIL
+#   npx wrangler secret put ADMIN_PASSWORD
+#   npx wrangler secret put SESSION_SECRET
